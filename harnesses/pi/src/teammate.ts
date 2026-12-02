@@ -132,6 +132,18 @@ export class TeammateLoop {
   public onSessionDirective: ((action: string, params: Record<string, unknown>) => void) | null = null;
 
   /**
+   * Realize a `reload-extension` self-directive: reload this extension's code
+   * from disk, keeping the session (the skew banner's Restart, for a teammate
+   * behind the daemon — a fresh session would keep the old code, as Pi caches
+   * an extension's module across session replacement). Wired by setupTeammate to
+   * queue /ppt-reload-extension. Taken only while this teammate is idle,
+   * autonomous and holding no item: Pi refuses to reload mid-run, and the
+   * reloaded instance starts a new loop that knows nothing of a held item or a
+   * pairing. Until then the directive stays pending. Unset, it is failed.
+   */
+  public onReloadDirective: (() => void) | null = null;
+
+  /**
    * Take a `set-model` directive (my-pizza-team docs/DESIGN.md "Choosing a
    * Model"). Wired by setupTeammate to model-choice.ts's SetModelRealizer, which
    * waits for a run in flight to end and reports the outcome itself. Unset, a
@@ -448,6 +460,15 @@ export class TeammateLoop {
       if (directive.action === "interrupt" && this.onInterruptDirective) {
         await Promise.resolve(this.onInterruptDirective(directive)).catch(() => {});
         continue;
+      }
+      // A reload replaces this instance like a new session does (ack first, then
+      // stop), but only once nothing in memory would be lost — see onReloadDirective.
+      if (directive.action === "reload-extension" && this.onReloadDirective) {
+        if (this.agentRunning || this.currentWorkItemId || !this.autonomous) continue;
+        await this.client.completeSelfDirective(directive.id);
+        this.debugLog(`[ppt-debug] reload-extension directive — reloading the extension`);
+        this.onReloadDirective();
+        return; // this instance is on its way out; the reloaded one polls anything left
       }
       // One we can't realize must leave the queue, or it is retried forever.
       if (directive.action !== "new-session") {

@@ -18,7 +18,55 @@ export type Teammate = AgentView;
 export type TeammateSession = MemberSessionStats;
 
 /**
- * Is this agent's harness out of step with the daemon?
+ * How to restart the daemon, as the repo documents it (README "Plugins",
+ * docs/guide/07-sources.md): stop and start it, or restart the installed service.
+ */
+export const DAEMON_RESTART_COMMAND = "mpt stop && mpt start --daemon";
+
+/**
+ * What fixes an agent's skew:
+ *
+ *  - `reload` — the agent is behind the daemon and its harness can reload its own
+ *    extension in place (`reloadSupported`): the banner's Restart does it.
+ *  - `restart-agent` — behind the daemon (or from before version reporting), and
+ *    its harness can't reload itself: it has to be restarted by hand. Rolling its
+ *    session wouldn't help — Pi keeps an extension's code across a new session.
+ *  - `restart-daemon` — the agent is *newer* than the daemon: the daemon is the
+ *    stale side (an install or `mpt setup` the running daemon predates), and only
+ *    restarting it clears the skew. Restarting the agent would change nothing.
+ */
+export type SkewFix = "reload" | "restart-agent" | "restart-daemon";
+
+/** An agent's skew: why, in a sentence for its row and the banner, and what fixes it. */
+export interface HarnessSkew {
+  skewed: boolean;
+  reason: string;
+  fix: SkewFix;
+}
+
+/**
+ * Compare two release versions (`0.41.0`, `v0.40.1`, `0.42.0-rc.1`) by their
+ * numeric core; on an equal core a prerelease sorts before the release. Null
+ * when either isn't a dotted number — the caller then can't tell the direction.
+ */
+export function compareVersions(a: string, b: string): number | null {
+  const parse = (v: string) => {
+    const [core, ...pre] = v.trim().replace(/^v/, "").split("-");
+    const parts = core!.split(".").map((p) => (/^\d+$/.test(p) ? Number(p) : NaN));
+    return parts.some(Number.isNaN) ? null : { parts, pre: pre.length > 0 };
+  };
+  const pa = parse(a), pb = parse(b);
+  if (!pa || !pb) return null;
+  for (let i = 0; i < Math.max(pa.parts.length, pb.parts.length); i++) {
+    const d = (pa.parts[i] ?? 0) - (pb.parts[i] ?? 0);
+    if (d !== 0) return d < 0 ? -1 : 1;
+  }
+  if (pa.pre !== pb.pre) return pa.pre ? -1 : 1;
+  return 0;
+}
+
+/**
+ * Is this agent's harness out of step with the daemon — and which side is stale?
  *
  * Deliberately only about *build* version, and only for agents that are online:
  * the protocol version is already enforced at registration (an unservable one is
@@ -26,24 +74,112 @@ export type TeammateSession = MemberSessionStats;
  * an older extension, which keeps working while streaming no transcript and
  * recording no usage (docs/DESIGN.md "One Protocol, One Version").
  *
+ * The direction decides the fix (`SkewFix`): an agent behind the daemon needs
+ * restarting; one *ahead* of it means the daemon is out of date, and restarting
+ * the agent can never clear that. A version that doesn't parse is read as
+ * "behind" — the old, agent-side advice.
+ *
  * An agent that reported no version at all is also skewed: it predates the
- * handshake entirely.
+ * handshake entirely, and has to be restarted by hand (it can't reload itself).
  */
-export function harnessSkew(
-  t: Teammate,
-  daemonVersion: string | undefined,
-): { skewed: boolean; reason: string } | null {
+export function harnessSkew(t: Teammate, daemonVersion: string | undefined): HarnessSkew | null {
   if (t.status === "offline" || !daemonVersion) return null;
   if (t.protocolVersion === undefined) {
-    return { skewed: true, reason: `${t.name} runs an extension from before version reporting — restart it.` };
+    return { skewed: true, fix: "restart-agent", reason: `${t.name} runs an extension from before version reporting — restart it.` };
   }
   if (t.harnessVersion && t.harnessVersion !== daemonVersion) {
+    if ((compareVersions(t.harnessVersion, daemonVersion) ?? -1) > 0) {
+      return {
+        skewed: true,
+        fix: "restart-daemon",
+        reason: `${t.name} runs extension ${t.harnessVersion}, newer than the daemon (${daemonVersion}) — the daemon is out of date: restart it.`,
+      };
+    }
     return {
       skewed: true,
+      fix: t.reloadSupported ? "reload" : "restart-agent",
       reason: `${t.name} runs extension ${t.harnessVersion}; the daemon is ${daemonVersion} — restart it.`,
     };
   }
   return null;
+}
+
+/** One skewed agent, with why and what fixes it (useTeamData's `skewed`). */
+export interface SkewedAgent {
+  teammate: Teammate;
+  reason: string;
+  fix: SkewFix;
+}
+
+/** What the Team tab's skew banner says and offers (`skewBanner`). */
+export interface SkewBanner {
+  /** The banner's heading. */
+  title: string;
+  /** The agents the Restart button reloads (empty: no button). */
+  restartable: SkewedAgent[];
+  /** The button's label, or null when there's no button. */
+  restartLabel: string | null;
+  /** How to restart the daemon, when some agent is ahead of it; else null. */
+  daemonGuidance: string | null;
+  /** How to restart agents the button can't, when there are any; else null. */
+  manualGuidance: string | null;
+}
+
+/**
+ * What the Team tab's skew banner says and offers, from the skewed agents.
+ *
+ * Only agents the banner's Restart can actually fix (`reload`) are counted on the
+ * button — the rest get guidance instead: restart the daemon when it is the
+ * stale side, or restart those agents by hand. Null with no skew.
+ */
+export function skewBanner(skewed: SkewedAgent[]): SkewBanner | null {
+  if (skewed.length === 0) return null;
+  const restartable = skewed.filter((s) => s.fix === "reload");
+  const daemonStale = skewed.some((s) => s.fix === "restart-daemon");
+  const manual = skewed.filter((s) => s.fix === "restart-agent");
+  const allAhead = skewed.every((s) => s.fix === "restart-daemon");
+  return {
+    title: allAhead
+      ? "The daemon is older than your agents' extension"
+      : `${skewed.length === 1 ? "An agent is" : `${skewed.length} agents are`} out of step with the daemon`,
+    restartable,
+    restartLabel: restartable.length === 0
+      ? null
+      : `Restart ${restartLabelTarget(restartable, skewed.length)} (reloads the extension, keeping context)`,
+    daemonGuidance: daemonStale
+      ? `Restart the daemon to load the installed version: ${DAEMON_RESTART_COMMAND} (or restart the mpt service). Restarting the agents won't help.`
+      : null,
+    manualGuidance: manual.length === 0
+      ? null
+      : `${manual.length === 1 ? `${manual[0]!.teammate.name} can't` : `${manual.length} of them can't`} reload in place — restart by hand: in a Pi agent's window type /reload, or quit the agent and start it again.`,
+  };
+}
+
+/** Who the Restart button names: "it" (the only skewed agent), the one agent, "all N", or "the N behind the daemon". */
+function restartLabelTarget(restartable: SkewedAgent[], skewedCount: number): string {
+  if (restartable.length === 1) return skewedCount === 1 ? "it" : restartable[0]!.teammate.name;
+  return restartable.length === skewedCount ? `all ${restartable.length}` : `the ${restartable.length} behind the daemon`;
+}
+
+/**
+ * The phone's one-paragraph skew notice: the banner's title and guidance, with
+ * the Restart button pointed at the desktop (the phone carries no actions).
+ */
+export function mobileSkewText(banner: SkewBanner): string {
+  const parts = [banner.title + "."];
+  if (banner.daemonGuidance) parts.push(banner.daemonGuidance);
+  if (banner.restartable.length > 0) parts.push("Restart the agents behind it from the desktop Team tab.");
+  if (banner.manualGuidance) parts.push(banner.manualGuidance);
+  return parts.join(" ");
+}
+
+/** What the banner's Restart reports after a click (`restartSkewed`'s result), in a line. */
+export function restartResultText(result: { asked: number; errors: string[] }): string {
+  if (result.errors.length > 0) {
+    const ok = result.asked > 0 ? `Asked ${result.asked} to restart; ` : "";
+    return `${ok}couldn't restart ${result.errors.length}: ${result.errors[0]}`;
+  }
+  return `Restarting ${result.asked}… each reloads once idle, and the banner clears when it re-registers.`;
 }
 
 /** A pending spawn request the leader hasn't realized/acked yet. */

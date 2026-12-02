@@ -40,6 +40,8 @@ export interface ScriptedPiOptions {
   script: string;
   /** Where every request the provider gets is appended, one JSON line each. */
   log: string;
+  /** The MPT extension's entry point to load (default `MPT_EXTENSION`, the source): a copy a test may change on disk. */
+  extension?: string;
 }
 
 /** The command prefix: environment, then Pi with both extensions and the mock model. */
@@ -52,7 +54,7 @@ function piCommand(opts: ScriptedPiOptions): string {
     "PI_SKIP_VERSION_CHECK=1",
     "PI_TELEMETRY=0",
   ].join(" ");
-  return `${env} ${q(process.execPath)} ${q(PI_CLI)} -e ${q(MPT_EXTENSION)} -e ${q(SCRIPTED_PROVIDER)} --provider mpt-mock --model scripted`;
+  return `${env} ${q(process.execPath)} ${q(PI_CLI)} -e ${q(opts.extension ?? MPT_EXTENSION)} -e ${q(SCRIPTED_PROVIDER)} --provider mpt-mock --model scripted`;
 }
 
 /**

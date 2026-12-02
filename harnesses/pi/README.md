@@ -120,6 +120,7 @@ pi --ppt-teammate
 | `/ppt-worker-resume` | Resume autonomous work after pairing |
 | `/ppt-worker-status` | Show current teammate status |
 | `/ppt-reset-session` | Start a fresh session now (queued by **Reset** in the web UI's Team tab) |
+| `/ppt-reload-extension` | Reload this extension from disk, keeping the session (queued by the skew banner's **Restart** in the Team tab, once the teammate is idle) |
 
 ### Chat (leader)
 

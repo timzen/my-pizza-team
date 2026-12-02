@@ -263,8 +263,19 @@ daemon resumes distribution. To hold just one story, make it
 
 `mpt upgrade` updates the daemon and the Pi extension together, but running agents
 keep the old code until they restart. The Team tab marks each out-of-date teammate
-and shows a banner with a **Restart** button that rolls them all (their context is
-cleared). Restart the assistant yourself (quit it, then **Start the assistant** or `mpt assistant`). An agent too old
+and shows a banner that says what will fix it:
+
+- **Restart** — for teammates behind the daemon whose extension can reload itself.
+  Each reloads the new extension once it's idle, keeping its context; the banner
+  says how many it asked (or why it couldn't), and clears as they come back.
+- **Restart by hand** — for one that can't reload itself (an older extension): type
+  `/reload` in its Pi window, or quit it and start it again. Reset doesn't help here:
+  a new session keeps the old extension.
+- **Restart the daemon** — when your agents are *newer* than the daemon, the daemon
+  is out of date: run `mpt stop && mpt start --daemon` (or restart the service).
+  Restarting the agents won't clear it.
+
+Restart the assistant yourself (quit it, then **Start the assistant** or `mpt assistant`). An agent too old
 to speak the daemon's protocol is refused at startup with a message saying so.
 
 ## Experimental: Kiro and Claude Code teammates

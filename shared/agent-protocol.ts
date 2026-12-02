@@ -296,9 +296,22 @@ export const MODEL_FAILOVER_CAPABILITY = "model-failover";
  */
 export const INTERRUPT_CAPABILITY = "interrupt";
 
+/**
+ * The capability a harness declares when it realizes the `reload-extension`
+ * directive (`RELOAD_EXTENSION_ACTION`) itself: it reloads its own code from
+ * disk in-process, keeping the session (Pi: `ctx.reload()`), so an agent left
+ * on an older extension after `mpt upgrade` comes onto the installed one. A
+ * fresh session is not enough for that — Pi caches an extension's module across
+ * `ctx.newSession()` (docs/DESIGN.md "One Protocol, One Version"). The daemon
+ * hands `reload-extension` only to an agent that declared it; for any other the
+ * Team tab's skew banner says how to restart it by hand. Additive both ways.
+ */
+export const RELOAD_EXTENSION_CAPABILITY = "reload-extension";
+
 /** Every capability a harness may declare at registration. */
 export type AgentCapability =
-  | typeof PERSONA_SYSTEM_PROMPT_CAPABILITY | typeof SET_MODEL_CAPABILITY | typeof MODEL_FAILOVER_CAPABILITY | typeof INTERRUPT_CAPABILITY;
+  | typeof PERSONA_SYSTEM_PROMPT_CAPABILITY | typeof SET_MODEL_CAPABILITY | typeof MODEL_FAILOVER_CAPABILITY | typeof INTERRUPT_CAPABILITY
+  | typeof RELOAD_EXTENSION_CAPABILITY;
 
 /**
  * A model the harness can use right now (configured, with credentials), as it
@@ -652,6 +665,16 @@ export interface SetModelParams {
  * Params: `InterruptParams`.
  */
 export const INTERRUPT_ACTION = "interrupt";
+
+/**
+ * The directive asking an agent to reload its own extension code from disk
+ * (the Team tab's skew banner, for an agent older than the daemon): realized by
+ * the agent itself once it is idle — Pi refuses to reload mid-run, so a busy
+ * agent leaves it pending until its run ends. The session (and context) is kept;
+ * the reloaded extension re-registers, reporting its new `harnessVersion`.
+ * Handed only to an agent that declared `RELOAD_EXTENSION_CAPABILITY`. No params.
+ */
+export const RELOAD_EXTENSION_ACTION = "reload-extension";
 
 /** The `params` of an `interrupt` directive. */
 export interface InterruptParams {

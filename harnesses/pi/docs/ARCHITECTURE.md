@@ -184,6 +184,19 @@ reports the directive done. Otherwise it is failed with the reason (no item, pai
 no run in flight). tests/interrupt.test.mjs runs it against Pi's real bash tool on a
 hung subprocess.
 
+**Reload the extension (teammates).** The teammate registers with the
+`reload-extension` capability, so the Team tab's skew banner can bring a teammate left
+behind by `mpt upgrade` onto the extension on disk. A new session can't: Pi's loader
+caches an extension's module across `ctx.newSession()` and clears it only on a reload.
+`TeammateLoop.pollSessionDirectives` takes a `reload-extension` only while idle,
+autonomous and holding no item (Pi refuses to reload mid-run, and the reloaded
+instance's loop knows nothing of an item or a pairing) — until then it stays pending —
+acks it, and calls `onReloadDirective`, which queues `/ppt-reload-extension`:
+`ctx.reload()`, keeping the session, with the shutdown skipping deregistration as for a
+fresh session. The new code's `session_start` re-registers the same member with its new
+`harnessVersion`. tests/reload-extension.test.mjs; end to end on a real Pi,
+my-pizza-team tests/e2e/pi-reload-extension.test.ts.
+
 **Default command timeout (teammates).** Pi's bash tool takes an optional `timeout`
 (seconds) and has no default, so `CommandTimeoutDefault` (src/command-timeout.ts,
 attached in index.ts) fills it in `tool_call` for a bash call that sets none — nested

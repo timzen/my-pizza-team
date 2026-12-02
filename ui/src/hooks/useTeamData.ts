@@ -17,7 +17,7 @@
 import { useApi, apiDelete, apiPost } from "@/hooks/useApi";
 import type { TeammatePool } from "@/components/TeamSizeDialog";
 import type { UnmanagedWindow } from "@shared/types";
-import { harnessSkew, roleOf, type FailedSpawn, type SpawnRequest, type Teammate } from "@/lib/team";
+import { harnessSkew, roleOf, type FailedSpawn, type SkewedAgent, type SpawnRequest, type Teammate } from "@/lib/team";
 
 export interface TeamData {
   /** Pool teammates (never the leader). */
@@ -37,21 +37,27 @@ export interface TeamData {
   /** The daemon's build version, for comparing against each agent's harness. */
   daemonVersion?: string;
   /**
-   * Agents whose extension is behind the daemon. Restarting them is the fix; until
-   * then they keep working while quietly skipping anything the newer protocol
-   * added (docs/DESIGN.md "One Protocol, One Version").
+   * Agents whose extension differs from the daemon's build, each with what fixes
+   * it (`SkewFix`): reload or restart the agent when it is behind, restart the
+   * daemon when the agent is ahead. Until then they keep working while quietly
+   * skipping anything the newer protocol added (docs/DESIGN.md "One Protocol,
+   * One Version").
    */
-  skewed: Array<{ teammate: Teammate; reason: string }>;
+  skewed: SkewedAgent[];
   dismiss: (id: string) => Promise<void>;
   reset: (t: Teammate) => Promise<void>;
   /**
-   * Roll every skewed agent's session so it picks up a newer extension.
+   * Ask every agent the skew banner can fix (`fix: "reload"` — behind the daemon,
+   * and its harness can reload in place) to reload its extension from disk.
    *
    * After `mpt upgrade` the extension on disk is new but running agents still hold
    * the old code, so the skew banner appears and nothing clears it on its own. This
-   * is that remedy (P2-9). Returns how many were asked.
+   * is that remedy (P2-9). Rolling the session (Reset) is *not*: Pi keeps an
+   * extension's module across a new session. Agents ahead of the daemon, or that
+   * can't reload themselves, are never asked. Refetches the agents afterwards;
+   * resolves to how many were asked and each failure's reason.
    */
-  restartSkewed: () => Promise<number>;
+  restartSkewed: () => Promise<{ asked: number; errors: string[] }>;
   cancelSpawn: (id: string) => Promise<void>;
   /**
    * Windows in the team's terminal container that aren't a registered teammate,
@@ -77,11 +83,11 @@ export function useTeamData(): TeamData {
   // Skew covers *every* agent including the leader: the leader answers the chat,
   // so a stale leader is the most user-visible kind of drift.
   const skewed = (data?.agents || [])
-    .map((t) => {
+    .map((t): SkewedAgent | null => {
       const skew = harnessSkew(t, data?.daemonVersion);
-      return skew ? { teammate: t, reason: skew.reason } : null;
+      return skew ? { teammate: t, reason: skew.reason, fix: skew.fix } : null;
     })
-    .filter((x): x is { teammate: Teammate; reason: string } => x !== null);
+    .filter((x): x is SkewedAgent => x !== null);
 
   return {
     teammates,
@@ -110,13 +116,24 @@ export function useTeamData(): TeamData {
     reset: async (t) => {
       await resetSession(t.id);
     },
-    // Only the skewed ones: resetting a healthy agent would throw away its context
-    // window for nothing.
+    // Only the skewed ones a reload fixes: a healthy agent is never touched, and
+    // one ahead of the daemon (or unable to reload) wouldn't be helped.
     restartSkewed: async () => {
-      for (const { teammate } of skewed) {
-        await resetSession(teammate.id);
+      let asked = 0;
+      const errors: string[] = [];
+      for (const { teammate } of skewed.filter((s) => s.fix === "reload")) {
+        try {
+          const res = await apiPost<{ success?: boolean; error?: string }>(
+            `/api/agents/${encodeURIComponent(teammate.id)}/directives`, { action: "reload-extension" }, // RELOAD_EXTENSION_ACTION
+          );
+          if (res.success) asked++;
+          else errors.push(`${teammate.name}: ${res.error ?? "the daemon refused"}`);
+        } catch (e) {
+          errors.push(`${teammate.name}: ${e instanceof Error ? e.message : String(e)}`);
+        }
       }
-      return skewed.length;
+      refetch();
+      return { asked, errors };
     },
     cancelSpawn: async (id) => {
       await apiDelete(`/api/spawn-requests/${encodeURIComponent(id)}`);

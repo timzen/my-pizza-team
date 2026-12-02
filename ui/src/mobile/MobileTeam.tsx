@@ -9,6 +9,10 @@
  *  - **Queue** — the Queue tab's list (pages/QueuePage `QueueList`), with its
  *    stall banner and recovery buttons, fed from the shell's data.
  *
+ * While any agent is out of step with the daemon, a notice says so and what
+ * fixes it (lib/team.ts `mobileSkewText`: restart the daemon, restart from the
+ * desktop Team tab, or by hand); the Restart button is the desktop's.
+ *
  * While a team-wide model failover is in effect, a one-line notice says so at
  * the top (components/team/FailoverBanner `compact`; ending it is the desktop's).
  *
@@ -31,6 +35,7 @@ import { QueueList } from "@/pages/QueuePage";
 import { MOBILE_QUEUE_HEADING_ID, WelcomeCard } from "@/components/onboarding/WelcomeCard";
 import { TeammatePage } from "@/pages/TeammatePage";
 import { MOBILE_ROOT } from "@/lib/mobile";
+import { mobileSkewText, skewBanner } from "@/lib/team";
 import { ChevronLeft } from "lucide-react";
 
 const teammatePath = (id: string) => `${MOBILE_ROOT}/teammates/${encodeURIComponent(id)}`;
@@ -54,6 +59,7 @@ export function MobileTeam({ team, queue, paused }: { team: TeamData; queue: Que
 
   const { online, offline, pendingSpawns, failedSpawns, skewed, teammates } = team;
   const skewReasonFor = (id: string) => skewed.find((s) => s.teammate.id === id)?.reason;
+  const skewBannerData = skewBanner(skewed);
 
   return (
     <div className="h-full space-y-6 overflow-y-auto p-3">
@@ -63,9 +69,9 @@ export function MobileTeam({ team, queue, paused }: { team: TeamData; queue: Que
         <h2 className="text-sm font-semibold">
           Teammates <span className="font-normal text-muted-foreground">({online.length} online)</span>
         </h2>
-        {skewed.length > 0 && (
+        {skewBannerData && (
           <p className="rounded-md border border-amber-500/40 bg-amber-500/10 p-2 text-xs text-amber-700 dark:text-amber-400">
-            {skewed.length === 1 ? "An agent is" : `${skewed.length} agents are`} out of step with the daemon — restart from the desktop Team tab.
+            {mobileSkewText(skewBannerData)}
           </p>
         )}
         {/* Summaries, not the dock's spawn rows: their cancel buttons are revealed

@@ -53,7 +53,7 @@ import {
 import { assistantStartability, type AssistantStartability } from "../leader-start.ts";
 import type { StoreDomainContext } from "./domain.ts";
 import {
-  INTERRUPT_ACTION, INTERRUPT_CAPABILITY, SET_MODEL_ACTION, SET_MODEL_CAPABILITY,
+  INTERRUPT_ACTION, INTERRUPT_CAPABILITY, RELOAD_EXTENSION_ACTION, RELOAD_EXTENSION_CAPABILITY, SET_MODEL_ACTION, SET_MODEL_CAPABILITY,
   type AvailableModel, type InterruptParams, type InterruptView, type ModelChangeView, type SetModelParams,
 } from "../../shared/protocol.ts";
 import { readSetModelParams } from "../agent-models.ts";
@@ -78,7 +78,7 @@ export const SPAWN_REGISTER_GRACE_MS = 60_000;
  * These need in-process Pi APIs (session replacement), which tmux keystrokes
  * cannot express. See docs/DESIGN.md "Assistant Chat Model".
  */
-export const SELF_HANDLED_ACTIONS = new Set(["new-session", "resume-session", SET_MODEL_ACTION, INTERRUPT_ACTION]);
+export const SELF_HANDLED_ACTIONS = new Set(["new-session", "resume-session", SET_MODEL_ACTION, INTERRUPT_ACTION, RELOAD_EXTENSION_ACTION]);
 
 /**
  * Reserved singleton identity for the leader: the agent that realizes directives
@@ -773,6 +773,25 @@ export class MemberStore {
   }
 
   /**
+   * Ask an agent to reload its own extension from disk — the skew banner's
+   * Restart for an agent older than the daemon. A `new-session` can't do it (Pi
+   * keeps an extension's module across session replacement), so this is its own
+   * self-directive, realized in-process once the agent is idle (Pi: `ctx.reload()`).
+   * One still pending is returned rather than doubled. `unknown` for no such
+   * member; `unsupported` when its harness didn't declare `reload-extension`
+   * (the banner then says how to restart it by hand).
+   */
+  requestExtensionReload(memberId: string): { directive: LeaderDirective } | { error: "unknown" | "unsupported" } {
+    if (!this.getMember(memberId)) return { error: "unknown" };
+    if (!this.hasCapability(memberId, RELOAD_EXTENSION_CAPABILITY)) return { error: "unsupported" };
+    const pending = this.db.prepare(
+      "SELECT * FROM leader_directives WHERE member_id = ? AND action = ? AND status = 'pending' ORDER BY created_at DESC LIMIT 1",
+    ).get(memberId, RELOAD_EXTENSION_ACTION) as Record<string, unknown> | undefined;
+    if (pending) return { directive: this.rowToDirective(pending) };
+    return { directive: this.createLeaderDirective(RELOAD_EXTENSION_ACTION, { memberId }) };
+  }
+
+  /**
    * Pending directives in the leader-directive queue, oldest first, each resolved
    * with target metadata — the daemon spawner's work list (`spawn`, `dismiss`).
    * Self-handled actions are excluded: a `new-session`/`resume-session` ask has
@@ -788,8 +807,8 @@ export class MemberStore {
   /**
    * Pending directives an agent must realize itself, oldest first. A `set-model`
    * goes only to an agent whose harness declared it can (`set-model`), and an
-   * `interrupt` only to one that declared `interrupt`: an older one would fail
-   * or ignore it.
+   * `interrupt` only to one that declared `interrupt`, and a `reload-extension`
+   * only to one that declared it: an older one would fail or ignore it.
    */
   getMemberDirectives(memberId: string): LeaderDirective[] {
     const rows = this.db.prepare(
@@ -797,10 +816,12 @@ export class MemberStore {
     ).all(memberId) as Array<Record<string, unknown>>;
     const canSetModel = this.hasCapability(memberId, SET_MODEL_CAPABILITY);
     const canInterrupt = this.hasCapability(memberId, INTERRUPT_CAPABILITY);
+    const canReload = this.hasCapability(memberId, RELOAD_EXTENSION_CAPABILITY);
     return rows.map((r) => this.rowToDirective(r))
       .filter((d) => SELF_HANDLED_ACTIONS.has(d.action)
         && (d.action !== SET_MODEL_ACTION || canSetModel)
-        && (d.action !== INTERRUPT_ACTION || canInterrupt));
+        && (d.action !== INTERRUPT_ACTION || canInterrupt)
+        && (d.action !== RELOAD_EXTENSION_ACTION || canReload));
   }
 
   /**

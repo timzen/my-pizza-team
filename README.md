@@ -282,8 +282,13 @@ moves. If the mpt you ran isn't that copy, it says so. On a permission error it
 prints the exact command to rerun (with `sudo`, or fix npm's global prefix) and
 exits non-zero. After installing, the new copy rewrites the managed Pi extension and
 the installed service is restarted. **Restart running agents afterwards** — they
-keep the old extension until their Pi restarts; the Team tab flags them and can
-restart them for you.
+keep the old extension until their Pi restarts or reloads (a new session isn't
+enough: Pi keeps the extension's code across one). The Team tab flags them, and its
+**Restart** reloads the extension in place, keeping context, for teammates whose
+extension supports it; for the rest it says how: `/reload` in the agent's Pi window, or
+quit and start it again. When an agent is *newer* than the daemon, the daemon is the
+stale side: the Team tab says to restart it (`mpt stop && mpt start --daemon`, or
+restart the service) instead.
 
 Running from source, `mpt upgrade` just points you at `git pull` (then `npm
 install`, `mpt setup` to rewrite the managed extension, and restart the daemon).

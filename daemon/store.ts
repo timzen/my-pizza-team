@@ -1711,6 +1711,10 @@ export class Store {
 
   /** Ask an agent for a fresh session (Team-tab Reset); goes to the agent itself when it can take it. Null if unknown. */
   resetMemberSession(memberId: string): LeaderDirective | null { return this.members.resetMemberSession(memberId); }
+  /** Ask an agent to reload its extension in place (a `reload-extension` self-directive); see `MemberStore.requestExtensionReload`. */
+  requestExtensionReload(memberId: string): { directive: LeaderDirective } | { error: "unknown" | "unsupported" } {
+    return this.members.requestExtensionReload(memberId);
+  }
 
   /** Pending directives for the leader, oldest first (self-handled actions excluded). */
   getLeaderDirectives(): LeaderDirective[] { return this.members.getLeaderDirectives(); }

@@ -35,6 +35,7 @@ export {
   ACTIVITY_PREVIEW_MAX, DEFAULT_COMMAND_TIMEOUT_MINUTES, INTERRUPT_ACTION, INTERRUPT_CAPABILITY, cleanActivityPreview,
   isCommandTimeoutMinutes, resolveCommandTimeoutMinutes,
   LEADER_ALREADY_CONNECTED, MODEL_ERROR_KINDS, MODEL_FAILOVER_CAPABILITY, PERSONA_SYSTEM_PROMPT_CAPABILITY, PROTOCOL_VERSION,
+  RELOAD_EXTENSION_ACTION, RELOAD_EXTENSION_CAPABILITY,
   SET_MODEL_ACTION, SET_MODEL_CAPABILITY, classifyModelError, isModelErrorKind,
 } from "./agent-protocol.ts";
 export type {
@@ -542,6 +543,12 @@ export interface AgentView {
   interruptSupported?: boolean;
   /** The latest interrupt asked of it (any status), or null. */
   lastInterrupt?: InterruptView | null;
+  /**
+   * Can its harness reload its own extension in-process (declared
+   * `RELOAD_EXTENSION_CAPABILITY`)? The skew banner's Restart uses it for an agent
+   * older than the daemon; false (or absent: an older daemon) means a restart by hand.
+   */
+  reloadSupported?: boolean;
 }
 
 /** An `interrupt` directive's state (MemberStore `getLastInterrupt`), for the teammate page. */

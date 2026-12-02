@@ -19,7 +19,7 @@ import { buildWorkDefPrompt, stateFraming } from "../prompt.ts";
 import { personaRefOf, personaSettingsOf } from "../personas/resolve.ts";
 import { DEFAULT_HARNESS, isExperimentalHarness, type ResolvedPersona, type TeamConfig, type TriageOutcome, type TriageProposal, type WorkDef, type WorkItemRef } from "../../shared/types.ts";
 import {
-  INTERRUPT_CAPABILITY, LEADER_ALREADY_CONNECTED, MIN_PROTOCOL_VERSION, PERSONA_SYSTEM_PROMPT_CAPABILITY, PROTOCOL_VERSION, SET_MODEL_CAPABILITY,
+  INTERRUPT_CAPABILITY, LEADER_ALREADY_CONNECTED, RELOAD_EXTENSION_ACTION, RELOAD_EXTENSION_CAPABILITY, MIN_PROTOCOL_VERSION, PERSONA_SYSTEM_PROMPT_CAPABILITY, PROTOCOL_VERSION, SET_MODEL_CAPABILITY,
   isModelErrorKind, resolveCommandTimeoutMinutes, type AgentClaimResponse, type AgentListResponse, type AgentRegisterResponse, type ClaimPersona,
 } from "../../shared/protocol.ts";
 import { packageVersion } from "../../shared/paths.ts";
@@ -441,6 +441,8 @@ export function registerAgentRoutes(ctx: RouteContext): void {
           // Interrupt (POST /api/agents/:id/interrupt): can its harness, and the latest ask.
           interruptSupported: store.memberHasCapability(m.id, INTERRUPT_CAPABILITY),
           lastInterrupt: store.getLastInterrupt(m.id),
+          // Extension reload (the skew banner's Restart for an agent behind the daemon).
+          reloadSupported: store.memberHasCapability(m.id, RELOAD_EXTENSION_CAPABILITY),
         };
       }),
     } satisfies AgentListResponse);
@@ -541,12 +543,23 @@ export function registerAgentRoutes(ctx: RouteContext): void {
   // keystrokes. The leader's chat and every teammate poll it. See docs/DESIGN.md
   // "Assistant Chat Model" and "Leader Directives".
 
-  // Ask an agent for a fresh session (the Team tab's Reset, the skew banner's
-  // Restart). Only `new-session`: `resume-session` names a chat session file, which
-  // only the chat's own resume (POST /api/assistant/sessions/:id/resume) knows.
+  // Ask an agent for a fresh session (the Team tab's Reset) or to reload its
+  // extension from disk (the skew banner's Restart, for an agent behind the
+  // daemon: a fresh session keeps the old extension code — Pi caches its module).
+  // Not `resume-session`: it names a chat session file, which only the chat's own
+  // resume (POST /api/assistant/sessions/:id/resume) knows. A `reload-extension`
+  // for a harness that didn't declare it is 409 `unsupported: true`.
   app.post("/api/agents/:id/directives", async (c) => {
     const body = await readBody(c) as { action?: string };
-    if (body.action !== "new-session") return fail(c, 400, "Field 'action' must be \"new-session\"");
+    if (body.action === RELOAD_EXTENSION_ACTION) {
+      const res = store.requestExtensionReload(c.req.param("id"));
+      if ("error" in res) {
+        if (res.error === "unknown") return fail(c, 404, `Agent "${c.req.param("id")}" not found`);
+        return fail(c, 409, "This agent's harness can't reload its extension in place — restart it by hand", { unsupported: true });
+      }
+      return c.json({ success: true, directive: res.directive }, 201);
+    }
+    if (body.action !== "new-session") return fail(c, 400, `Field 'action' must be "new-session" or "${RELOAD_EXTENSION_ACTION}"`);
     const directive = store.resetMemberSession(c.req.param("id"));
     if (!directive) return fail(c, 404, `Agent "${c.req.param("id")}" not found`);
     return c.json({ success: true, directive }, 201);

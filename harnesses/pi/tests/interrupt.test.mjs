@@ -153,7 +153,7 @@ test("markInterrupted only applies to the item held", async () => {
 
 test("index.ts declares `interrupt` and wires the realizer: ctx.abort(), the loop, agent_settled", () => {
   const src = fs.readFileSync(path.join(import.meta.dirname, "../src/index.ts"), "utf8");
-  assert.ok(/const capabilities = \[[^\]]*INTERRUPT_CAPABILITY\]/.test(src), "declared at registration");
+  assert.ok(/const capabilities = \[[^\]]*INTERRUPT_CAPABILITY[,\]]/.test(src), "declared at registration");
   assert.ok(src.includes("abort: () => ctx.abort(),"), "aborts the way Pi's Escape does");
   assert.ok(src.includes("sendNudge: (text) => loop.sendWorkFollowUp(text),"));
   assert.ok(src.includes("loop.onInterruptDirective = (directive) => interrupts.offer(directive);"));

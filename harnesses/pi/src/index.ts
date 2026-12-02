@@ -33,7 +33,7 @@ import { PersonaToolScope, applyPersonaScope, checkSkillCommand, checkToolCall, 
 import { PersonaModelSwitch, modelProblem } from "./persona-model.js";
 import { ModelListReporter, ModelPreferences, SetModelRealizer, availableModels } from "./model-choice.js";
 import { mcpRequirementProblem, registeredMcpServers } from "./persona-mcp.js";
-import { INTERRUPT_CAPABILITY, MODEL_FAILOVER_CAPABILITY, PERSONA_SYSTEM_PROMPT_CAPABILITY, SET_MODEL_CAPABILITY, isCommandTimeoutMinutes } from "./shared/agent-protocol.js";
+import { INTERRUPT_CAPABILITY, MODEL_FAILOVER_CAPABILITY, PERSONA_SYSTEM_PROMPT_CAPABILITY, RELOAD_EXTENSION_CAPABILITY, SET_MODEL_CAPABILITY, isCommandTimeoutMinutes } from "./shared/agent-protocol.js";
 import { classifyPiModelError } from "./model-error.js";
 import { summarizeRun, hasUsage } from "./runtime/usage.js";
 import { attachSessionStats } from "./stats-report.js";
@@ -228,7 +228,10 @@ async function setupTeammate(
   // And it applies a failover substitute only over the failed models, and runs a
   // revert probe on the primary (`model-failover`; docs/DESIGN.md "Model Failover").
   // And it interrupts a stuck run on request (`interrupt`, runtime/interrupt.ts).
-  const capabilities = [PERSONA_SYSTEM_PROMPT_CAPABILITY, SET_MODEL_CAPABILITY, MODEL_FAILOVER_CAPABILITY, INTERRUPT_CAPABILITY];
+  // And it reloads its own code from disk on request (`reload-extension`:
+  // /ppt-reload-extension below), so the skew banner's Restart can bring it onto
+  // an upgraded extension.
+  const capabilities = [PERSONA_SYSTEM_PROMPT_CAPABILITY, SET_MODEL_CAPABILITY, MODEL_FAILOVER_CAPABILITY, INTERRUPT_CAPABILITY, RELOAD_EXTENSION_CAPABILITY];
   // The agent's model preferences (model-choice.ts): the user's pin comes back
   // in every registration reply, so it holds from this session's start.
   const modelPrefs = new ModelPreferences();
@@ -630,6 +633,33 @@ async function setupTeammate(
   loop.onSessionDirective = () => {
     debug(`[ppt-debug] reset requested from the web UI — queueing /ppt-reset-session`);
     pi.sendUserMessage("/ppt-reset-session", { deliverAs: "followUp", expandPromptTemplates: true });
+  };
+
+  // Restart from the skew banner, for a teammate behind the daemon: reload this
+  // extension from disk (TeammateLoop.pollSessionDirectives hands it over only
+  // while idle). A new session can't do this — Pi keeps an extension's module
+  // across ctx.newSession() and only clears its cache on a reload. ctx.reload()
+  // keeps the session and its context; it tears this instance down
+  // (session_shutdown) and runs the new code's session_start, which re-registers
+  // the same member with its new harnessVersion. Like a fresh session, the
+  // registration is kept across the swap, so the row doesn't blink offline.
+  // Treat reload as terminal: nothing runs after it (Pi's ctx.reload() contract).
+  pi.registerCommand("ppt-reload-extension", {
+    description: "Reload the pizza-team extension from disk, keeping the session (used by the skew banner's Restart)",
+    handler: async (_args: unknown, cmdCtx: any) => {
+      resettingForFreshSession = true;
+      try {
+        await cmdCtx.reload();
+      } catch (e) {
+        resettingForFreshSession = false;
+        throw e;
+      }
+    },
+  });
+
+  loop.onReloadDirective = () => {
+    debug(`[ppt-debug] extension reload requested from the web UI — queueing /ppt-reload-extension`);
+    pi.sendUserMessage("/ppt-reload-extension", { deliverAs: "followUp", expandPromptTemplates: true });
   };
 
   pi.registerCommand("ppt-worker-resume", {

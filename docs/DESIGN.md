@@ -2238,7 +2238,7 @@ the protocol version only**: one it can't serve is refused with 409 and the fix
 named, and the agent isn't registered at all rather than left half-working. Build
 versions are *reported, never gated* — gating them would reject the whole team on
 every patch release until people learned to ignore it — and surface as a Team-tab
-row marker plus a banner that can restart the skewed agents. A missing
+row marker plus a banner that names the fix that can clear the skew. A missing
 `protocolVersion` means a pre-handshake harness: accepted and flagged, so upgrading
 the daemon first doesn't strand a running team.
 
@@ -2251,6 +2251,26 @@ its peers are supplied by Pi). Only an existing managed directory is refreshed: 
 developer on a registered checkout, or someone who never ran setup, doesn't get a
 managed install created behind their back. Running agents keep the old code until
 their Pi restarts, which the handshake surfaces.
+
+**Skew has a direction, and so does its fix.** The banner compares versions
+(ui/src/lib/team.ts `harnessSkew`, semver):
+
+- *The agent is behind the daemon* (the usual case after `mpt upgrade`): the agent
+  must load the new extension. **A new session doesn't** — Pi caches an extension's
+  module across `ctx.newSession()` (its loader clears the cache only on a reload), so
+  rolling the session runs the same old code. What does is an in-place reload, Pi's
+  `ctx.reload()` (what `/reload` does), which also keeps the session. So the
+  banner's **Restart** sends a `reload-extension` self-directive, only to agents
+  whose harness declared `RELOAD_EXTENSION_CAPABILITY`; the Pi teammate realizes it
+  once idle (no run in flight, no item held, not paired — the reloaded instance's
+  loop would know nothing of them), and re-registers with its new version. An
+  agent whose harness can't (one older than the capability, the leader, `mpt
+  agent`) gets the by-hand fix instead: `/reload` in its Pi window, or quit and
+  start it again. The old Restart rolled the session and so never cleared the skew.
+- *The agent is ahead of the daemon*: the daemon is the stale side (an install or
+  `mpt setup` the running daemon predates). Restarting agents can't help, so the
+  banner offers no Restart and says to restart the daemon (`mpt stop && mpt start
+  --daemon`, or the service).
 
 **One Node, saved once.** mpt is `<node> <package entry>`, and several things
 outlive the shell that installed it: the launchd/systemd service, teammate
@@ -2666,7 +2686,8 @@ hold:
 
 **Self-handled actions.** `new-session` and `resume-session` roll an agent's own
 session: the chat agent's, to follow a chat "new" or "resume", and a teammate's, on
-**Reset** in the Team tab (or the skew banner's Restart). They are filtered out of
+**Reset** in the Team tab. (`reload-extension`, the skew banner's Restart, is
+self-handled too — see "One Protocol, One Version".) They are filtered out of
 the leader queue and polled by the target agent itself (`GET /api/agents/:id/directives`;
 a reset is created with `POST` there), because "switch to this exact session file"
 needs in-process APIs (Pi's `newSession()` / `switchSession()`, available only on
