@@ -1065,12 +1065,14 @@ function registerUploadAttachment(
       const workItemId = getCurrentWorkItemId();
       if (!workItemId) return { content: [{ type: "text", text: "No work item is currently claimed — nothing to attach to." }], details: undefined };
 
-      let fileContent: string;
+      // A file from disk is read as bytes (sent base64), so a binary file isn't
+      // mangled by a UTF-8 decode; inline `content` is text.
+      let fileContent: string | Uint8Array;
       if (params.filePath) {
         if (!fs.existsSync(params.filePath)) {
           return { content: [{ type: "text", text: `File not found: ${params.filePath}` }], details: undefined };
         }
-        fileContent = fs.readFileSync(params.filePath, "utf-8");
+        fileContent = new Uint8Array(fs.readFileSync(params.filePath));
       } else if (params.content) {
         fileContent = params.content;
       } else {
@@ -1080,10 +1082,11 @@ function registerUploadAttachment(
       const uploadRes = await client.uploadAttachment(workItemId, params.filename, fileContent);
       if (!uploadRes.success) throw new Error(uploadRes.error || "Upload failed");
 
+      const size = uploadRes.size ?? (typeof fileContent === "string" ? Buffer.byteLength(fileContent) : fileContent.byteLength);
       const msgBody = params.message || `Attached ${params.filename} for review.`;
-      await client.postComment(workItemId, msgBody, [{ name: params.filename, size: fileContent.length, type: uploadRes.type || "other" }]);
+      await client.postComment(workItemId, msgBody, [{ name: params.filename, size, type: uploadRes.type || "other" }]);
 
-      return { content: [{ type: "text", text: `Uploaded ${params.filename} (${fileContent.length} bytes) and posted message.` }], details: undefined };
+      return { content: [{ type: "text", text: `Uploaded ${params.filename} (${size} bytes) and posted message.` }], details: undefined };
     },
   });
 }

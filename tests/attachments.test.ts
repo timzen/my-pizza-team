@@ -8,14 +8,16 @@
  * ref-scoped WorkDef routes are the canonical ones and work for any WorkDef —
  * board, Solitary, or Scheduled — so the edge cases are ported here rather than
  * dropped: 404 on an unknown ref, 400 without a name, the addedAt/storedName
- * relationship, and newest-first ordering.
+ * relationship, and newest-first ordering. Binary uploads (base64) must be
+ * stored byte-for-byte with their decoded size reported — on the UI route and
+ * the agents' route — and bodies without `encoding` still store text.
  */
 
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { test } from "node:test";
-import { assertEquals } from "./_assert.ts";
+import { assertEquals, assertExists } from "./_assert.ts";
 import { TEST_CONFIG } from "./_config.ts";
 import { createApp } from "../daemon/app.ts";
 
@@ -110,6 +112,73 @@ test("GET /api/work-defs/:id/attachments/:filename downloads the file", async ()
 test("GET /api/work-defs/:id/attachments/:filename returns 404 for missing", async () => {
   const res = await app.request(`/api/work-defs/${taskId}/attachments/nonexistent.txt`);
   assertEquals(res.status, 404);
+});
+
+/** Bytes that aren't valid UTF-8: a zip local-file header, then lone high bytes. */
+const BINARY = Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00, 0x06, 0x00, 0xff, 0xfe, 0x80, 0xc3, 0x28, 0x00, 0xa0, 0xa1, 0xef, 0xbf]);
+
+/** The file a stored name points at, under the task's attachments directory. */
+function storedBytes(storedName: string): Buffer {
+  const p = store!.getAttachmentPathForRef({ workDefId: taskId }, storedName);
+  assertExists(p);
+  return fs.readFileSync(p);
+}
+
+test("POST /api/work-defs/:id/attachments stores a base64 .docx byte-for-byte and reports its decoded size", async () => {
+  const res = await app.request(`/api/work-defs/${taskId}/attachments`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name: "Work Summary.docx", content: BINARY.toString("base64"), encoding: "base64" }),
+  });
+  assertEquals(res.status, 200);
+  const data = await res.json() as { success: boolean; storedName: string; size: number };
+  assertEquals(data.size, BINARY.length);
+  assertEquals(storedBytes(data.storedName).equals(BINARY), true);
+  // And the download serves the same bytes.
+  const dl = await app.request(`/api/work-defs/${taskId}/attachments/${data.storedName}`);
+  assertEquals(Buffer.from(await dl.arrayBuffer()).equals(BINARY), true);
+});
+
+test("POST /api/work-defs/:id/attachments: a body without encoding is text, sized in UTF-8 bytes", async () => {
+  const text = "héllo — wörld";
+  const res = await app.request(`/api/work-defs/${taskId}/attachments`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name: "note.txt", content: text }),
+  });
+  assertEquals(res.status, 200);
+  const data = await res.json() as { storedName: string; size: number; type: string };
+  assertEquals(data.type, "text");
+  assertEquals(data.size, Buffer.byteLength(text));
+  assertEquals(storedBytes(data.storedName).toString("utf8"), text);
+});
+
+test("POST /api/work-defs/:id/attachments accepts an empty base64 file", async () => {
+  const res = await app.request(`/api/work-defs/${taskId}/attachments`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name: "empty.bin", content: "", encoding: "base64" }),
+  });
+  assertEquals(res.status, 200);
+  const data = await res.json() as { storedName: string; size: number };
+  assertEquals(data.size, 0);
+  assertEquals(storedBytes(data.storedName).length, 0);
+});
+
+test("POST /api/agents/work-items/:id/attachments stores base64 byte-for-byte too", async () => {
+  // A new board task is enqueued at once; its active run is the agent's handle on the ref.
+  const item = store!.getActiveWorkItem(taskId);
+  assertExists(item);
+  const res = await app.request(`/api/agents/work-items/${item.id}/attachments`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name: "paper.pdf", content: BINARY.toString("base64"), encoding: "base64" }),
+  });
+  assertEquals(res.status, 200);
+  const data = await res.json() as { storedName: string; size: number; type: string };
+  assertEquals(data.size, BINARY.length);
+  assertEquals(data.type, "other");
+  assertEquals(storedBytes(data.storedName).equals(BINARY), true);
 });
 
 // Cleanup

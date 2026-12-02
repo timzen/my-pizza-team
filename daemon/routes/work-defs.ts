@@ -54,6 +54,7 @@ import type { WorkDefExecutionStats } from "../store.ts";
 import { isWorkDefVisible } from "../features.ts";
 import { mirroredReadOnlyError, mirrorView } from "./sources.ts";
 import { contextFieldRefusal } from "./personas.ts";
+import { attachmentType, decodeUpload, isValidUpload } from "./uploads.ts";
 
 /**
  * The API shape of a WorkDef. `stats` is passed in by the list route, which
@@ -293,20 +294,14 @@ export function registerWorkDefRoutes(ctx: RouteContext): void {
     const id = c.req.param("id");
     if (!store.getWorkDef(id)) return fail(c, 404, "WorkDef not found");
     const body = await readBody(c) as { name?: string; content?: string; encoding?: string };
-    if (!body.name || !body.content) return fail(c, 400, "Fields 'name' and 'content' are required");
+    if (!isValidUpload(body)) return fail(c, 400, "Fields 'name' and 'content' are required");
 
-    let data: string | Uint8Array = body.content;
-    if (body.encoding === "base64") {
-      const bin = atob(body.content);
-      const bytes = new Uint8Array(bin.length);
-      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-      data = bytes;
-    }
+    // Lossless for any file: base64 bodies are stored byte-for-byte; no
+    // `encoding` (older clients) is text (daemon/routes/uploads.ts).
+    const { data, size } = decodeUpload(body.content, body.encoding);
     const storedName = store.saveAttachmentForRef({ workDefId: id }, body.name, data);
     if (!storedName) return fail(c, 500, "Failed to save attachment");
-    const ext = body.name.split(".").pop()?.toLowerCase() || "";
-    const typeMap: Record<string, string> = { diff: "diff", patch: "diff", md: "markdown", txt: "text", json: "json", png: "image", jpg: "image", jpeg: "image" };
-    return c.json({ success: true, storedName, type: typeMap[ext] || "other", size: body.content.length });
+    return c.json({ success: true, storedName, type: attachmentType(body.name), size });
   });
 
   app.get("/api/work-defs/:id/attachments", (c) => {

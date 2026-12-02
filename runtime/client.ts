@@ -194,6 +194,8 @@ export interface WorkDefSummary {
 export interface UploadAttachmentResponse {
   success: boolean;
   type?: string;
+  /** The stored file's size in bytes. */
+  size?: number;
   error?: string;
 }
 
@@ -635,12 +637,17 @@ export class DaemonClient {
    * Upload a file attachment to a task.
    *
    * Stores the file in the task's attachments directory. The daemon
-   * auto-detects the file type (diff, markdown, json, etc.).
+   * auto-detects the file type (diff, markdown, json, etc.). Text is sent as
+   * is; bytes (a file read from disk) go base64-encoded, so binary files
+   * (.docx, .pdf, images …) arrive byte-for-byte rather than UTF-8-mangled.
    */
-  async uploadAttachment(workItemId: string, filename: string, content: string): Promise<UploadAttachmentResponse> {
+  async uploadAttachment(workItemId: string, filename: string, content: string | Uint8Array): Promise<UploadAttachmentResponse> {
+    const body = typeof content === "string"
+      ? { name: filename, content, encoding: "utf-8" }
+      : { name: filename, content: Buffer.from(content).toString("base64"), encoding: "base64" };
     return this.post<UploadAttachmentResponse>(
       `/api/agents/work-items/${encodeURIComponent(workItemId)}/attachments`,
-      { name: filename, content, encoding: "utf-8" }
+      body,
     );
   }
 

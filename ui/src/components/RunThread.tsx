@@ -11,6 +11,14 @@
  * `GET …/attachments`, `POST …/attachments` (upload, `lib/attachment-upload.ts`)
  * and `POST …/comment` under `/api/work-defs/:id`.
  *
+ * **Attach stages, Post sends.** A picked file is held in the composer (shown
+ * as an unsent chip, removable) and uploaded only when the comment is posted;
+ * the comment then records the files (`attachments`), which is what shows them
+ * in the thread. Uploading on pick left files on disk that no comment named,
+ * so the thread never showed them (and a comment never sent left orphans). If
+ * the post fails, the error shows under the composer, the text and files stay,
+ * and any file already uploaded for it is deleted again.
+ *
  * The page owns the comment fetch (its tab bar shows the count, and other
  * panels refresh it) and passes the comments in. The component stays mounted
  * on every tab — `visible` only hides the thread — so a half-typed comment
@@ -23,15 +31,16 @@
 
 import { useState, useRef } from "react";
 import { keyLookup, threadEntryKey } from "@/lib/list-keys";
-import { useApi, apiPost } from "@/hooks/useApi";
+import { useApi, apiPost, apiDelete } from "@/hooks/useApi";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Textarea } from "@/components/ui/textarea";
 import { MarkdownView } from "@/components/ui/markdown-view";
 import { FileViewer } from "@/components/viewer/FileViewer";
-import { Upload } from "lucide-react";
+import { Upload, X } from "lucide-react";
 import { commentToneClass } from "@/lib/retry";
-import { attachmentUploadBody } from "@/lib/attachment-upload";
+import { attachmentUploadBody, attachmentsOnlyBody, uploadedAttachment } from "@/lib/attachment-upload";
+import { FormError } from "@/components/ui/form-error";
 import { externalCommentLabel, newestFirst } from "@/lib/external-sources";
 import type { Comment } from "@shared/types";
 import type { AttachmentView } from "@shared/protocol";
@@ -70,7 +79,10 @@ export function RunThread({ workDefId, comments, onCommentsChanged, visible, aut
   const attachments = attachData?.attachments || [];
   const [newComment, setNewComment] = useState("");
   const [viewerFile, setViewerFile] = useState<{ storedName: string; displayName: string } | null>(null);
-  const [uploading, setUploading] = useState(false);
+  // Files picked with Attach, not yet sent (they upload when the comment posts).
+  const [staged, setStaged] = useState<File[]>([]);
+  const [sending, setSending] = useState(false);
+  const [postError, setPostError] = useState("");
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Newest first: the run thread's most recent outcome should be at the top
@@ -78,12 +90,36 @@ export function RunThread({ workDefId, comments, onCommentsChanged, visible, aut
   const threadComments = external ? newestFirst(comments) : [...comments].reverse();
   const commentKey = keyLookup(comments, threadEntryKey);
 
+  const canSend = !!newComment.trim() || staged.length > 0;
+
   const sendComment = async () => {
-    if (!newComment.trim()) return;
-    const body = trimBody ? newComment.trim() : newComment;
-    await apiPost(`/api/work-defs/${encodeURIComponent(workDefId)}/comment`, { from: author, body });
-    setNewComment("");
-    onCommentsChanged();
+    if (!canSend || sending) return;
+    const base = `/api/work-defs/${encodeURIComponent(workDefId)}`;
+    setSending(true);
+    setPostError("");
+    const uploaded: Array<ReturnType<typeof uploadedAttachment>> = [];
+    try {
+      for (const file of staged) {
+        uploaded.push(uploadedAttachment(file.name, await apiPost(`${base}/attachments`, await attachmentUploadBody(file))));
+      }
+      const text = trimBody ? newComment.trim() : newComment;
+      const body = newComment.trim() ? text : attachmentsOnlyBody(uploaded.map(a => a.name));
+      const attachments = uploaded.map(({ name, size, type }) => ({ name, size, type }));
+      const res = await apiPost<{ success?: boolean; error?: string }>(`${base}/comment`, {
+        from: author, body, ...(attachments.length > 0 ? { attachments } : {}),
+      });
+      if (!res?.success) throw new Error(res?.error || "the daemon refused the comment");
+      setNewComment("");
+      setStaged([]);
+      onCommentsChanged();
+      if (uploaded.length > 0) refetchAttachments();
+    } catch (e) {
+      // The comment never posted: don't leave its uploaded files behind as orphans.
+      await Promise.all(uploaded.map(a => apiDelete(`${base}/attachments/${encodeURIComponent(a.storedName)}`).catch(() => undefined)));
+      setPostError(`Couldn't post: ${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setSending(false);
+    }
   };
 
   const openFileByName = (displayName: string) => {
@@ -96,19 +132,11 @@ export function RunThread({ workDefId, comments, onCommentsChanged, visible, aut
     refetchAttachments();
   };
 
-  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setUploading(true);
-    try {
-      await apiPost(`/api/work-defs/${encodeURIComponent(workDefId)}/attachments`, await attachmentUploadBody(file));
-      refetchAttachments();
-    } catch {
-      // silently fail
-    } finally {
-      setUploading(false);
-      if (fileInputRef.current) fileInputRef.current.value = "";
-    }
+  /** Stage the picked files in the composer; they upload when the comment posts. */
+  const handleFilePick = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files ?? []);
+    if (files.length > 0) setStaged(prev => [...prev, ...files]);
+    if (fileInputRef.current) fileInputRef.current.value = "";
   };
 
   return (
@@ -116,9 +144,9 @@ export function RunThread({ workDefId, comments, onCommentsChanged, visible, aut
       {visible && (
       <div className="space-y-3">
         <div className="flex items-center justify-end">
-          <input ref={fileInputRef} type="file" className="hidden" onChange={handleFileUpload} />
-          <Button variant="outline" size="sm" onClick={() => fileInputRef.current?.click()} disabled={uploading}>
-            <Upload className="h-3.5 w-3.5 mr-1" />{uploading ? "Uploading…" : "Attach"}
+          <input ref={fileInputRef} type="file" multiple className="hidden" onChange={handleFilePick} />
+          <Button variant="outline" size="sm" onClick={() => fileInputRef.current?.click()} disabled={sending}>
+            <Upload className="h-3.5 w-3.5 mr-1" />Attach
           </Button>
         </div>
         {threadComments.length === 0 && <p className="text-sm text-muted-foreground">No comments yet. Completion summaries appear here after each run.</p>}
@@ -160,6 +188,26 @@ export function RunThread({ workDefId, comments, onCommentsChanged, visible, aut
             )}
           </div>
         ))}
+        {staged.length > 0 && (
+          <ul className="flex flex-wrap gap-1" aria-label="Attachments not sent yet">
+            {staged.map((f, i) => (
+              <li key={`${f.name}-${f.size}-${f.lastModified}-${i}`}>
+                <Badge variant="outline" className="text-[10px] font-mono gap-1">
+                  📎 {f.name} <span className="text-muted-foreground">(unsent)</span>
+                  <button
+                    type="button"
+                    className="ml-0.5 rounded hover:bg-accent"
+                    aria-label={`Remove ${f.name}`}
+                    onClick={() => setStaged(prev => prev.filter((_, j) => j !== i))}
+                    disabled={sending}
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </Badge>
+              </li>
+            ))}
+          </ul>
+        )}
         <div className="flex gap-2">
           <Textarea
             value={newComment}
@@ -170,8 +218,9 @@ export function RunThread({ workDefId, comments, onCommentsChanged, visible, aut
             className="flex-1 resize-none"
             onKeyDown={sendOnCmdEnter ? (e => { if (e.key === "Enter" && e.metaKey) sendComment(); }) : undefined}
           />
-          <Button className="self-end" onClick={sendComment} disabled={!newComment.trim()}>Post</Button>
+          <Button className="self-end" onClick={sendComment} disabled={!canSend || sending}>{sending ? "Posting…" : "Post"}</Button>
         </div>
+        <FormError>{postError}</FormError>
       </div>
       )}
 

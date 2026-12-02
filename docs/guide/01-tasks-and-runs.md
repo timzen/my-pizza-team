@@ -235,5 +235,13 @@ Comments are the channel between you and your teammates, and they live on the
 - **Teammate → you**: teammates post their completion summary as a comment when they
   finish (that's what you review in the Inbox).
 
+To send a file, click **Attach** on the Thread tab and pick one or more files. They
+wait under the composer, marked *(unsent)* — remove one with its **×** — and upload
+when you click **Post**, as part of that comment (with no text, the comment just says
+what's attached). Any file type works, and is stored byte-for-byte (Word documents,
+PDFs, zips, images). This works on a pending task too. If the post fails, the error
+shows under the composer and your text and files stay so you can try again; nothing
+is left half-uploaded.
+
 For reviewing story tasks step by step, see
 [Reviewing work](02-stories-and-workflows.md#reviewing-work).

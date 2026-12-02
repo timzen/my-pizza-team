@@ -14,6 +14,7 @@
 
 import type { RouteContext } from "./types.ts";
 import { readBody, fail } from "./http.ts";
+import { attachmentType, decodeUpload, isValidUpload } from "./uploads.ts";
 import { buildWorkDefPrompt, stateFraming } from "../prompt.ts";
 import { personaRefOf, personaSettingsOf } from "../personas/resolve.ts";
 import { DEFAULT_HARNESS, isExperimentalHarness, type ResolvedPersona, type TeamConfig, type TriageOutcome, type TriageProposal, type WorkDef, type WorkItemRef } from "../../shared/types.ts";
@@ -377,18 +378,12 @@ export function registerAgentRoutes(ctx: RouteContext): void {
     const item = store.getWorkItem(c.req.param("workItemId"));
     if (!item) return fail(c, 404, "WorkItem not found");
     const body = await readBody(c) as { name?: string; content?: string; encoding?: string };
-    if (!body.name || !body.content) return fail(c, 400, "Fields 'name' and 'content' are required");
+    if (!isValidUpload(body)) return fail(c, 400, "Fields 'name' and 'content' are required");
 
-    let data: string | Uint8Array = body.content;
-    if (body.encoding === "base64") {
-      const bin = atob(body.content);
-      const bytes = new Uint8Array(bin.length);
-      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-      data = bytes;
-    }
+    const { data, size } = decodeUpload(body.content, body.encoding);
     const storedName = store.saveAttachmentForRef(item.ref, body.name, data);
     if (!storedName) return fail(c, 500, "Failed to save attachment");
-    return c.json({ success: true, storedName });
+    return c.json({ success: true, storedName, type: attachmentType(body.name), size });
   });
 
   // ─── WorkItem Comments (on the ref) ────────────────────────────────
