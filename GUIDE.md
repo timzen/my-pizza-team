@@ -17,5 +17,7 @@ same pages are the in-app **Help** page.
 - [Models and failover](docs/guide/11-models.md) — picking models, pins, the default, aliases, the failover policy and what you'll see
 - [Glossary](docs/guide/glossary.md) — WorkDef, WorkItem, MORIBUND, and the other terms
 
+Why MPT exists, and the primitives it's built on: [docs/WHY.md](docs/WHY.md).
+
 Writing a plugin (a Work Source or a persona package)? That's developer
 documentation: [docs/PLUGINS.md](docs/PLUGINS.md).

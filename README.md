@@ -28,6 +28,8 @@ Agents run on [Pi](https://pi.mariozechner.at/) today; see
 - **The daemon** admits work (one task in flight per story), advances completed
   work, keeps the team at its declared size, and tracks everything
 
+💡 **Why another orchestrator?** [docs/WHY.md](docs/WHY.md) is the motivation, in one screen.
+
 📖 **New here?** [QUICKSTART.md](QUICKSTART.md) gets a team running in about five
 minutes: install `mpt` and Pi, then `mpt setup`, `mpt start --daemon`, and **Start the assistant** in the web UI (or `mpt assistant`).
 The in-app **Help** (`/help`) is the user guide: short topic pages in
